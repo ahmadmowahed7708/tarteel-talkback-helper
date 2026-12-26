@@ -1,0 +1,15 @@
+workflows:
+  android-workflow:
+    name: Android Workflow
+    instance_type: linux_x2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Build debug APK
+        script: |
+          curl -L -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          /tmp/gradle-8.7/bin/gradle assembleDebug --stacktrace
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
