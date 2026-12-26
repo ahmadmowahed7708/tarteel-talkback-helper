@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="app_name">دستیار دسترس‌پذیری ترتیل</string>
+ <string name="service_name">دستیار ترتیل</string>
+ <string name="service_description">فقط در برنامهٔ ترتیل، دکمه‌های بدون برچسب را به فارسی اعلام و تغییر صفحه را اطلاع می‌دهد. داده‌ای جمع‌آوری نمی‌شود.</string>
+</resources>
