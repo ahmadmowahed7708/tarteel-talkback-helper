@@ -35,8 +35,8 @@ public class MainActivity extends Activity {
     root.addView(bar, new FrameLayout.LayoutParams(-1, height, Gravity.BOTTOM));
     setContentView(root);
     Button center = buttons[2];
-    center.postDelayed(() -> Log.i("TarteelStub", "STUB_ACCESSIBILITY_FOCUS result=" + center.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)), 1500);
-    center.postDelayed(() -> { center.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_HOVER_ENTER); Log.i("TarteelStub", "STUB_HOVER_ENTER sent"); }, 3000);
-    center.postDelayed(() -> Log.i("TarteelStub", "STUB_CLICK result=" + center.performClick()), 4500);
+    center.postDelayed(() -> { boolean ok = center.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null); center.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED); Log.i("TarteelStub", "STUB_ACCESSIBILITY_FOCUS result=" + ok); }, 2000);
+    center.postDelayed(() -> { center.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_HOVER_ENTER); Log.i("TarteelStub", "STUB_HOVER_ENTER sent"); }, 4000);
+    center.postDelayed(() -> Log.i("TarteelStub", "STUB_CLICK result=" + center.performClick()), 6500);
   }
 }
