@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,9 +18,68 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+      - run: gradle assembleDebug --stacktrace
+      - name: Verify APK
+        run: |
+          APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          cp "$APK" tarteel-talkback-helper-v2.apk
+          sha256sum tarteel-talkback-helper-v2.apk | tee apk-sha256.txt
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -1)
+          "$AAPT" dump badging tarteel-talkback-helper-v2.apk | tee badging.txt
+          grep "versionName='2.0'" badging.txt
+          "$AAPT" dump xmltree tarteel-talkback-helper-v2.apk --file AndroidManifest.xml | tee manifest-dump.txt
+          grep -i TarteelAccessibilityService manifest-dump.txt
+          grep -i BIND_ACCESSIBILITY_SERVICE manifest-dump.txt
+          grep -i TTS_SERVICE manifest-dump.txt
+          CONFIG=$(unzip -l tarteel-talkback-helper-v2.apk | awk '{print $4}' | grep -E 'res/.*accessibility_service_config.*xml' | head -1)
+          "$AAPT" dump xmltree tarteel-talkback-helper-v2.apk --file "$CONFIG" | tee config-dump.txt || true
+          grep -i com.mmmoussa.iqra config-dump.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: tarteel-talkback-helper-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: tarteel-talkback-helper-v2-apk
+          path: |
+            tarteel-talkback-helper-v2.apk
+            apk-sha256.txt
+            badging.txt
+            manifest-dump.txt
+            config-dump.txt
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarteel-talkback-helper-v2-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: Nexus 6
+          script: |
+            adb install -r tarteel-talkback-helper-v2.apk
+            adb logcat -c
+            adb shell settings put secure enabled_accessibility_services org.tarteelhelper/org.tarteelhelper.TarteelAccessibilityService
+            adb shell settings put secure accessibility_enabled 1
+            adb shell am start -n org.tarteelhelper/.MainActivity --ez self_test true
+            sleep 12
+            adb shell dumpsys accessibility > emulator-accessibility.txt || true
+            adb logcat -d > emulator-log.txt || true
+            grep TarteelHelper emulator-log.txt
+            grep -E "service connected|announce:" emulator-log.txt
+            grep "announcement event sent" emulator-log.txt
+            grep "announceForAccessibility sent" emulator-log.txt
+            grep -E "TTS ready|TTS utterance started|TTS not ready, queued|TTS init failed|TTS no language" emulator-log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-announcement-log
+          path: |
+            emulator-log.txt
+            emulator-accessibility.txt
+          if-no-files-found: ignore
