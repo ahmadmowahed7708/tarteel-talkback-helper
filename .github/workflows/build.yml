@@ -86,8 +86,8 @@ jobs:
             grep 'ANNOUNCE_GUESS eventType=32768' announcement-log.txt
             grep 'ANNOUNCE_GUESS eventType=128' announcement-log.txt
             grep 'ANNOUNCE_GUESS eventType=1 ' announcement-log.txt
-            grep 'نوار پایین صفحه' announcement-log.txt
-            grep 'ANNOUNCE احتمالاً' announcement-log.txt
+            grep 'پخش، شروع تلاوت' announcement-log.txt
+            grep 'ANNOUNCE پخش' announcement-log.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
