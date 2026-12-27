@@ -18,7 +18,7 @@ public class MainActivity extends Activity {
     super.onCreate(b);
     FrameLayout root = new FrameLayout(this);
     TextView ctx = new TextView(this);
-    ctx.setText("Home Quran Recite Memorize Profile");
+    ctx.setText("Surah Al-Fatiha Juz 1 Page 1 Ayah 1");
     ctx.setTextSize(24);
     root.addView(ctx, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
     LinearLayout bar = new LinearLayout(this);
@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
     }
     root.addView(bar, new FrameLayout.LayoutParams(-1, height, Gravity.BOTTOM));
     setContentView(root);
-    Button center = buttons[2];
+    Button center = buttons[4];
     center.postDelayed(() -> { boolean ok = center.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null); center.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED); Log.i("TarteelStub", "STUB_ACCESSIBILITY_FOCUS result=" + ok); }, 2000);
     center.postDelayed(() -> { center.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_HOVER_ENTER); Log.i("TarteelStub", "STUB_HOVER_ENTER sent"); }, 4000);
     center.postDelayed(() -> Log.i("TarteelStub", "STUB_CLICK result=" + center.performClick()), 6500);
