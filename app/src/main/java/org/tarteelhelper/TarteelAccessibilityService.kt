@@ -1,70 +1,108 @@
 package org.tarteelhelper
-
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.Rect
+import android.media.AudioAttributes
+import android.os.Build
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
+// Fix v2: previously only unlabeled nodes were spoken and the first speak() ran before TTS init, so it was lost.
 class TarteelAccessibilityService : AccessibilityService(), TextToSpeech.OnInitListener {
  private var tts: TextToSpeech? = null
- private var lastScreen = ""
- private var lastSpoken = ""
- private var lastTime = 0L
- override fun onServiceConnected() { tts = TextToSpeech(this, this); speak("دستیار ترتیل روشن شد") }
- override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) { val r = tts?.setLanguage(Locale("fa", "IR")); if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts?.setLanguage(Locale.getDefault()) } }
+ private var ready = false
+ private var pending: String? = null
+ private var last = ""; private var lastAt = 0L; private var lastScan = 0L; private var seq = 0
+ override fun onServiceConnected() { Log.i("TarteelHelper", "service connected"); tts = TextToSpeech(this, this); announce("دستیار فارسی ترتیل فعال شد", true) }
+ override fun onInit(status: Int) {
+  if (status != TextToSpeech.SUCCESS) { Log.e("TarteelHelper", "TTS init failed $status"); saveStatus("خطا در راه اندازی صدا"); return }
+  var result = TextToSpeech.LANG_NOT_SUPPORTED; var lang = ""
+  for (l in listOf(Locale("fa","IR"), Locale("fa"), Locale("ar"), Locale.getDefault(), Locale.ENGLISH)) { result = tts?.setLanguage(l) ?: -2; Log.i("TarteelHelper", "TTS setLanguage $l -> $result"); if (result >= TextToSpeech.LANG_AVAILABLE) { lang = l.toString(); break } }
+  if (result < TextToSpeech.LANG_AVAILABLE) { Log.e("TarteelHelper", "TTS no language"); saveStatus("هیچ زبان صدایی یافت نشد"); return }
+  tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+  tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+   override fun onStart(id: String?) { Log.i("TarteelHelper", "TTS utterance started $id") }
+   override fun onDone(id: String?) { Log.i("TarteelHelper", "TTS utterance done $id") }
+   override fun onError(id: String?) { Log.e("TarteelHelper", "TTS utterance error $id") }
+  })
+  ready = true; saveStatus("صدا آماده است؛ زبان: $lang"); Log.i("TarteelHelper", "TTS ready lang=$lang")
+  pending?.let { pending = null; speakNow(it) }
+ }
  override fun onInterrupt() {}
  override fun onDestroy() { tts?.stop(); tts?.shutdown(); super.onDestroy() }
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
   if (event == null || event.packageName?.toString() != "com.mmmoussa.iqra") return
+  Log.i("TarteelHelper", "event type=${event.eventType} class=${event.className}")
   when (event.eventType) {
-   AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED, AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-    val node = event.source ?: return
-    if (node.text.isNullOrBlank() && node.contentDescription.isNullOrBlank()) speak(labelFor(node))
+   AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> scan()
+   AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED, AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, AccessibilityEvent.TYPE_VIEW_SELECTED, AccessibilityEvent.TYPE_ANNOUNCEMENT, AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
+    val node = event.source
+    var raw = label(node)
+    if (raw.isBlank() && event.text.isNotEmpty()) raw = event.text[0].toString()
+    if (raw.isBlank()) raw = event.contentDescription?.toString() ?: ""
+    var fa = translate(raw)
+    if (fa.isBlank()) fa = if (raw.isBlank()) fallback(node) else raw.trim()
+    if (node?.isCheckable == true) fa += if (node.isChecked) "؛ انتخاب شده" else "؛ انتخاب نشده"
+    if (node?.isEnabled == false) fa += "؛ غیرفعال"
+    announce(fa, false)
    }
-   AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> announceScreen()
   }
  }
- private fun speak(text: String) {
-  val now = System.currentTimeMillis()
-  if (text == lastSpoken && now - lastTime < 2500) return
-  lastSpoken = text; lastTime = now
-  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tarteel-helper")
+ private fun label(node: AccessibilityNodeInfo?): String {
+  if (node == null) return ""
+  val values = listOf(node.contentDescription, node.text, if (Build.VERSION.SDK_INT >= 30) node.stateDescription else null, if (Build.VERSION.SDK_INT >= 26) node.hintText else null)
+  for (v in values) if (!v.isNullOrBlank()) return v.toString().trim()
+  for (i in 0 until node.childCount) { val s = label(node.getChild(i)); if (s.isNotBlank()) return s }
+  val id = node.viewIdResourceName ?: return ""
+  return id.substringAfterLast('/').replace('_', ' ')
  }
- private fun labelFor(node: AccessibilityNodeInfo): String {
-  val id = (node.viewIdResourceName ?: "").lowercase()
-  val map = listOf("back" to "بازگشت", "close" to "بستن", "search" to "جستجو", "setting" to "تنظیمات", "play" to "پخش", "pause" to "توقف", "next" to "بعدی", "prev" to "قبلی", "mic" to "میکروفون، شروع تلاوت", "record" to "شروع تلاوت", "hide" to "پنهان کردن آیه", "show" to "نمایش آیه", "exam" to "آزمون", "test" to "آزمون", "goal" to "هدف‌ها", "audio" to "پخش صوت", "reciter" to "قاری", "speed" to "سرعت پخش", "repeat" to "تکرار", "bookmark" to "نشانه‌گذاری", "share" to "اشتراک‌گذاری", "home" to "خانه", "more" to "بیشتر", "menu" to "منو", "favorite" to "علاقه‌مندی", "download" to "دانلود")
-  for ((k, v) in map) if (id.contains(k)) return v
+ private fun translate(raw: String): String {
+  val s = raw.trim().lowercase(); if (s.isBlank()) return ""
+  val map = mapOf("home" to "خانه", "learn" to "یادگیری", "review" to "مرور", "memorize" to "حفظ", "recite" to "تلاوت", "practice" to "تمرین", "settings" to "تنظیمات", "search" to "جستجو", "back" to "بازگشت", "close" to "بستن", "next" to "بعدی", "previous" to "قبلی", "continue" to "ادامه", "start" to "شروع", "pause" to "توقف", "resume" to "ادامه", "record" to "ضبط", "microphone" to "میکروفون", "listen" to "گوش دادن", "play" to "پخش", "hide" to "پنهان کردن", "show" to "نمایش", "goal" to "هدف", "streak" to "روزهای پیاپی", "profile" to "حساب کاربری", "progress" to "پیشرفت", "mistakes" to "اشتباه ها", "score" to "امتیاز", "accuracy" to "دقت", "surah" to "سوره", "ayah" to "آیه", "verse" to "آیه", "juz" to "جزء", "page" to "صفحه", "bookmark" to "نشانک", "more" to "گزینه های بیشتر", "menu" to "منو", "done" to "انجام شد", "cancel" to "لغو", "save" to "ذخیره", "delete" to "حذف", "share" to "اشتراک گذاری", "download" to "دانلود", "sign in" to "ورود", "log in" to "ورود", "get started" to "شروع کنید")
+  map[s]?.let { return it }
+  for ((k, v) in map) if (s.contains(k)) return v
+  return ""
+ }
+ private fun fallback(node: AccessibilityNodeInfo?): String {
+  if (node == null) return "عنصر بدون برچسب در ترتیل"
+  val cls = node.className?.toString() ?: ""
+  val role = when { cls.contains("Button") -> "دکمه"; cls.contains("EditText") -> "کادر متن"; cls.contains("Image") -> "تصویر"; node.isClickable -> "عنصر قابل انتخاب"; else -> "عنصر" }
   val r = Rect(); node.getBoundsInScreen(r)
-  val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels
-  return when {
-   r.top < h / 8 && r.left < w / 5 -> "بازگشت یا منو"
-   r.top < h / 8 && r.right > w * 4 / 5 -> "گزینه‌های بیشتر"
-   r.bottom > h * 7 / 8 -> "گزینهٔ نوار پایین"
-   node.className?.toString()?.contains("Button") == true -> "دکمهٔ بدون برچسب"
-   else -> "گزینهٔ بدون برچسب"
-  }
+  val pos = when { r.top < 500 -> "در بالای صفحه"; r.bottom > 1800 -> "در پایین صفحه"; else -> "در وسط صفحه" }
+  return "$role بدون برچسب $pos"
+ }
+ private fun scan() {
+  val now = System.currentTimeMillis(); if (now - lastScan < 1500) return; lastScan = now
+  val texts = mutableListOf<String>(); collect(rootInActiveWindow, texts, 0)
+  val found = linkedSetOf<String>()
+  for (t in texts) { val fa = translate(t); if (fa.isNotBlank()) found.add(fa); if (found.size >= 3) break }
+  if (found.isNotEmpty()) announce("صفحه ترتیل: " + found.joinToString("؛ "), false)
  }
  private fun collect(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
   if (node == null || depth > 12 || out.size > 80) return
-  node.text?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it.lowercase()) }
-  node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { out.add(it.lowercase()) }
+  val c = node.contentDescription ?: node.text
+  if (!c.isNullOrBlank()) out.add(c.toString().trim())
   for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1)
  }
- private fun announceScreen() {
-  val texts = mutableListOf<String>(); collect(rootInActiveWindow, texts, 0)
-  val joined = texts.joinToString(" ")
-  val screen = when {
-   listOf("hide", "hidden", "پنهان").any { joined.contains(it) } -> "صفحهٔ پنهان کردن آیه"
-   listOf("exam", "test", "آزمون").any { joined.contains(it) } -> "صفحهٔ آزمون حفظ"
-   listOf("goal", "streak", "هدف").any { joined.contains(it) } -> "صفحهٔ هدف‌ها و پیشرفت"
-   listOf("search", "جستجو").any { joined.contains(it) } -> "صفحهٔ جستجو"
-   listOf("setting", "تنظیمات").any { joined.contains(it) } -> "صفحهٔ تنظیمات"
-   listOf("recite", "تلاوت", "mistake").any { joined.contains(it) } -> "صفحهٔ تلاوت و بررسی خطا"
-   listOf("surah", "ayah", "سورة", "آیه").any { joined.contains(it) } -> "قرآن‌خوان ترتیل"
-   else -> "ترتیل"
-  }
-  if (screen != lastScreen) { lastScreen = screen; speak(screen) }
+ private fun announce(text: String, force: Boolean) {
+  val s = text.trim(); if (s.isBlank()) return
+  val now = System.currentTimeMillis(); if (!force && s == last && now - lastAt < 1200) return
+  last = s; lastAt = now; Log.i("TarteelHelper", "announce: $s"); saveLog(s)
+  try {
+   val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+   if (am.isEnabled) { val ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_ANNOUNCEMENT); ev.packageName = packageName; ev.className = javaClass.name; ev.text.add(s); am.sendAccessibilityEvent(ev); Log.i("TarteelHelper", "announcement event sent") }
+  } catch (e: Exception) { Log.e("TarteelHelper", "announcement event failed", e) }
+  if (ready) speakNow(s) else { pending = s; Log.i("TarteelHelper", "TTS not ready, queued: $s") }
  }
+ private fun speakNow(s: String) { val b = Bundle(); b.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f); val r = tts?.speak(s, TextToSpeech.QUEUE_FLUSH, b, "tarteel-${++seq}"); Log.i("TarteelHelper", "TTS speak result=$r text=$s") }
+ private fun saveStatus(s: String) { getSharedPreferences("log", MODE_PRIVATE).edit().putString("status", s).apply() }
+ private fun saveLog(s: String) { val p = getSharedPreferences("log", MODE_PRIVATE); val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()); var items = "$time  $s\n" + (p.getString("items", "") ?: ""); if (items.length > 4000) items = items.substring(0, 4000); p.edit().putString("items", items).putString("last", s).apply() }
 }
