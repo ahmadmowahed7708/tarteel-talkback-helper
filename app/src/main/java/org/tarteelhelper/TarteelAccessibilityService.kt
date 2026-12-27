@@ -50,7 +50,7 @@ class TarteelAccessibilityService : AccessibilityService(), TextToSpeech.OnInitL
       AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
       AccessibilityEvent.TYPE_VIEW_SELECTED, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER,
       AccessibilityEvent.TYPE_ANNOUNCEMENT, AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
-        val node = event.source
+        val node = event.source; if (event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_ENTER) { val ok = node?.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS); Log.i("TarteelHelper", "request accessibility focus on hover result=$ok") }
         var raw = label(node)
         if (raw.isBlank() && event.text.isNotEmpty() && event.text[0] != null) raw = event.text[0].toString()
         if (raw.isBlank()) raw = event.contentDescription?.toString() ?: ""
